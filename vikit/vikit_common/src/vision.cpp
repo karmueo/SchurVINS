@@ -49,7 +49,7 @@ void halfSampleNEON( const cv::Mat& in, cv::Mat& out )
 {
   const int in_stride = in.step.p[0];
   const int out_stride = out.step.p[0];
-  for( int y = 0; y < in.rows; y += 2)
+  for( int y = 0; y + 1 < in.rows; y += 2)
   {
     const uint8_t * in_top = in.data + y*in_stride;
     const uint8_t * in_bottom = in.data + (y+1)*in_stride;

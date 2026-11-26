@@ -97,6 +97,10 @@ public:
   inline void undistort(double& x, double& y) const
   {
     const double thetad = std::sqrt(x * x + y * y);
+    if (thetad < 1e-8)
+    {
+      return;
+    }
     double theta = thetad;
     for (int i = 0; i < 5; ++i)
     {

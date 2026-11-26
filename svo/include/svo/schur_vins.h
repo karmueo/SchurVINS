@@ -30,6 +30,8 @@ class SchurVINS {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
     SchurVINS();
 
+    static constexpr double kMaxPredictionDt = 0.5;
+
     void InitImuModel(double acc_n, double acc_w, double gyr_n, double gyr_w);
     void InitExtrinsic(const svo::CameraBundle::Ptr camera_bundle);
     void InitCov();
@@ -39,7 +41,7 @@ class SchurVINS {
     void InitChi2(double chi2_rate);
 
     void SetKeyframe(const bool _is_keyframe);
-    void Forward(const svo::FrameBundle::Ptr frame_bundle);
+    void Forward(const svo::FrameBundle::Ptr frame_bundle, bool initialize_from_frame_pose = false);
     int Backward(const svo::FrameBundle::Ptr frame_bundle);
     bool StructureOptimize(const svo::PointPtr& optimize_points);
 
@@ -64,10 +66,11 @@ class SchurVINS {
         int64_t id = 0;
     };
 
-    void InitState(double _ts, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr);
+    void InitState(double timestamp, const svo::Transformation& T_world_imu);
     void AugmentState(const svo::FrameBundle::Ptr frame_bundle);
     void PredictionState(const Eigen::Vector3d& acc, const Eigen::Vector3d& gyro, double dt);
-    void Prediction(double _ts, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr);
+    void Prediction(double _dt, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr);
+    void PredictionStep(double _dt, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr);
     void Management(int index);
     void ManageLocalMap();
     bool KeyframeSelect();
@@ -96,7 +99,6 @@ class SchurVINS {
     // imu prediction
     Eigen::Vector3d prev_acc = Eigen::Vector3d::Zero();
     Eigen::Vector3d prev_gyr = Eigen::Vector3d::Zero();
-    double prev_imu_ts = -1;
 
     Matrix12d imu_noise = Matrix12d::Zero();
     Eigen::MatrixXd cov = Eigen::MatrixXd::Zero(15, 15);

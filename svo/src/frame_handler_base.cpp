@@ -630,9 +630,12 @@ void FrameHandlerBase::setInitialPose(const FrameBundlePtr& frame_bundle) const
   if (have_rotation_prior_)
   {
     VLOG(40) << "Set initial pose: With rotation prior";
+    const Vector3d position = options_.schurvins_initialize_from_frame_pose
+        ? T_world_imuinit.getPosition() : Vector3d::Zero();
+    const Transformation T_imu_world(R_imu_world_, -R_imu_world_.rotate(position));
     for (size_t i = 0; i < frame_bundle->size(); ++i)
     {
-      frame_bundle->at(i)->T_f_w_ = cams_->get_T_C_B(i) * Transformation(R_imu_world_, Vector3d::Zero());
+      frame_bundle->at(i)->T_f_w_ = cams_->get_T_C_B(i) * T_imu_world;
     }
   }
   else if (frame_bundle->imu_measurements_.cols() > 0)
@@ -826,7 +829,7 @@ size_t FrameHandlerBase::projectMapInFrame()
 void FrameHandlerBase::schurvinsForward() {
 #ifdef USE_SCHUR_VINS
     if (schur_vins_ && imu_handler_ && new_frames_->imu_ready_) {
-        schur_vins_->Forward(new_frames_);
+        schur_vins_->Forward(new_frames_, options_.schurvins_initialize_from_frame_pose);
     } else {
         LOG(WARNING) << "schurvinsForward miss imu";
     }

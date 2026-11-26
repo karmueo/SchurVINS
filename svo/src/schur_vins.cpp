@@ -20,6 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <boost/math/distributions/chi_squared.hpp>
 #include <opencv2/optflow.hpp>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -59,7 +60,7 @@ void SchurVINS::InitExtrinsic(const svo::CameraBundle::Ptr camera_bundle) {
     T_imu_cam0 = camera_bundle->get_T_C_B(0).inverse();
     // LOG(INFO) << "cam0 extrinsic, q_i_c:\n" << T_imu_cam0;
     if (camera_num > 1) {
-        cam0_param = camera_bundle->getCameraShared(1);
+        cam1_param = camera_bundle->getCameraShared(1);
         T_imu_cam1 = camera_bundle->get_T_C_B(1).inverse();
         stereo = true;
         // LOG(INFO) << "cam1 extrinsic, q_i_c:\n" << T_imu_cam1;
@@ -95,7 +96,7 @@ void SchurVINS::InitChi2(double chi2_rate) {
 }
 
 void SchurVINS::AugmentState(const svo::FrameBundle::Ptr frame_bundle) {
-    CHECK_EQ(frame_bundle->getMinTimestampSeconds(), curr_state->ts);
+    CHECK_NEAR(frame_bundle->getMinTimestampSeconds(), curr_state->ts, 1e-9);
 
     curr_state->id = id_creator++;
     svo::AugStatePtr aug_ptr(new svo::AugState(curr_state->ts, curr_state->id, curr_state->quat, curr_state->pos,
@@ -155,7 +156,28 @@ void SchurVINS::PredictionState(const Eigen::Vector3d& acc, const Eigen::Vector3
 }
 
 void SchurVINS::Prediction(double _dt, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr) {
-    CHECK(_dt >= 0 && _dt < 0.015) << "dt: " << _dt;
+    CHECK(_dt >= 0) << "dt: " << _dt;
+    constexpr double kMaxSingleStepDt = 0.015;
+    if (_dt < kMaxSingleStepDt) {
+        PredictionStep(_dt, _acc, _gyr);
+        return;
+    }
+
+    CHECK(_dt < kMaxPredictionDt) << "IMU gap too large, dt: " << _dt;
+    constexpr double kMaxSubstepDt = 0.01;
+    const double target_ts = curr_state->ts + _dt;
+    const int num_steps = static_cast<int>(std::ceil(_dt / kMaxSubstepDt));
+    const double sub_dt = _dt / static_cast<double>(num_steps);
+    LOG_FIRST_N(WARNING, 10) << "Large IMU dt (" << _dt << "s), subdividing into " << num_steps
+                             << " substeps of " << sub_dt << "s";
+    for (int step = 0; step < num_steps; ++step) {
+        PredictionStep(sub_dt, _acc, _gyr);
+    }
+    // Use the full interval to avoid accumulating substep timestamp rounding.
+    curr_state->ts = target_ts;
+}
+
+void SchurVINS::PredictionStep(double _dt, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr) {
     Eigen::Vector3d acc = _acc - curr_state->ba;
     Eigen::Vector3d gyr = _gyr - curr_state->bg;
 
@@ -615,36 +637,17 @@ void SchurVINS::RegisterPoints(const svo::FrameBundle::Ptr& frame_bundle) {
     }
 }
 
-void SchurVINS::InitState(double _ts, const Eigen::Vector3d& _acc, const Eigen::Vector3d& _gyr) {
-    if (curr_state->ts > 0)
-        return;
-
-    Eigen::Vector3d acc_norm = _acc / _acc.norm();
-    Eigen::Vector3d grav_norm = Eigen::Vector3d(0, 0, 1);
-    // LOG(INFO) << "acc: " << _acc[0] << ", " << _acc[1] << ", " << _acc[2] << ", gyr: " << _gyr[0] << ", " << _gyr[1]
-    //           << ", " << _gyr[2];
-
-    Eigen::Quaterniond quat = Eigen::Quaterniond::FromTwoVectors(acc_norm, grav_norm);
-    curr_state->ts = _ts;
-    curr_state->quat = quat;
-    // LOG(INFO) << "quat.rot: " << quat.coeffs().transpose();
-    curr_state->pos.setZero();
+void SchurVINS::InitState(double timestamp, const svo::Transformation& T_world_imu) {
+    curr_state->ts = timestamp;
+    curr_state->quat = T_world_imu.getEigenQuaternion();
+    curr_state->pos = T_world_imu.getPosition();
     curr_state->vel.setZero();
     curr_state->ba.setZero();
     curr_state->bg.setZero();
-    // LOG(INFO) << "InitState: " << curr_state->ts << ", quat: " << curr_state->quat.w() << ", " <<
-    // curr_state->quat.x()
-    //           << ", " << curr_state->quat.y() << ", " << curr_state->quat.z() << ", "
-    //           << "pos: " << curr_state->pos[0] << ", " << curr_state->pos[1] << ", " << curr_state->pos[2] << ", "
-    //           << "vel: " << curr_state->vel[0] << ", " << curr_state->vel[1] << ", " << curr_state->vel[2] << ", "
-    //           << "ba: " << curr_state->ba[0] << ", " << curr_state->ba[1] << ", " << curr_state->ba[2] << ", "
-    //           << "bg: " << curr_state->bg[0] << ", " << curr_state->bg[1] << ", " << curr_state->bg[2];
 
     curr_state->quat_fej = curr_state->quat;
     curr_state->pos_fej = curr_state->pos;
     curr_state->vel_fej = curr_state->vel;
-    // Eigen::Quaterniond quat2 = Eigen::Quaterniond::FromTwoVectors(grav_norm, acc_norm);
-    // std::cout << "quat2.rot: " << std::endl << quat2.toRotationMatrix() << std::endl;
 }
 
 void SchurVINS::SetKeyframe(const bool _is_keyframe) {
@@ -662,26 +665,38 @@ void SchurVINS::SetKeyframe(const bool _is_keyframe) {
     }
 }
 
-void SchurVINS::Forward(const svo::FrameBundle::Ptr frame_bundle) {
+void SchurVINS::Forward(const svo::FrameBundle::Ptr frame_bundle, bool initialize_from_frame_pose) {
     constexpr double EPS = 1e-9;
-
-    // LOG(WARNING) << "schurvins Forward";
-
-    double img_ts = frame_bundle->getMinTimestampSeconds();
-    for (size_t i = 0; i < frame_bundle->imu_datas_.size(); i++) {
-        const double tmp_ts = frame_bundle->imu_datas_[i].timestamp_;
-        const Eigen::Vector3d tmp_acc = frame_bundle->imu_datas_[i].linear_acceleration_;
-        const Eigen::Vector3d tmp_gyr = frame_bundle->imu_datas_[i].angular_velocity_;
-
-        if (prev_imu_ts < 0) {
-            prev_acc = tmp_acc;
-            prev_gyr = tmp_gyr;
-            prev_imu_ts = tmp_ts;
+    const double img_ts = frame_bundle->getMinTimestampSeconds();
+    const auto& measurements = frame_bundle->imu_datas_;
+    if (curr_state->ts < 0 && initialize_from_frame_pose) {
+        // The IMU handler supplies the first sample at or after the image as the last entry.
+        if (measurements.size() < 2) {
+            throw std::runtime_error("initial pose requires IMU samples bracketing the first image");
         }
-
-        if (curr_state->ts < 0) {
-            InitState(prev_imu_ts, prev_acc, prev_gyr);
+        const auto& before = measurements[measurements.size() - 2];
+        const auto& after = measurements.back();
+        if (before.timestamp_ >= img_ts || after.timestamp_ < img_ts) {
+            throw std::runtime_error("initial pose requires IMU samples bracketing the first image");
         }
+        const double alpha = (img_ts - before.timestamp_) / (after.timestamp_ - before.timestamp_);
+        prev_acc = (1.0 - alpha) * before.linear_acceleration_ + alpha * after.linear_acceleration_;
+        prev_gyr = (1.0 - alpha) * before.angular_velocity_ + alpha * after.angular_velocity_;
+        InitState(img_ts, frame_bundle->get_T_W_B());
+        return;
+    }
+    if (curr_state->ts < 0 && !measurements.empty()) {
+        const auto& first = measurements.front();
+        prev_acc = first.linear_acceleration_;
+        prev_gyr = first.angular_velocity_;
+        const Eigen::Quaterniond rotation =
+            Eigen::Quaterniond::FromTwoVectors(prev_acc.normalized(), Eigen::Vector3d::UnitZ());
+        InitState(first.timestamp_, svo::Transformation(rotation, Eigen::Vector3d::Zero()));
+    }
+    for (const auto& measurement : measurements) {
+        const double tmp_ts = measurement.timestamp_;
+        const Eigen::Vector3d& tmp_acc = measurement.linear_acceleration_;
+        const Eigen::Vector3d& tmp_gyr = measurement.angular_velocity_;
 
         if (tmp_ts < curr_state->ts + EPS) {
             // LOG(WARNING) << std::fixed << "pass imu data: " << tmp_ts;
@@ -696,7 +711,6 @@ void SchurVINS::Forward(const svo::FrameBundle::Ptr frame_bundle) {
 
             prev_acc = tmp_acc;
             prev_gyr = tmp_gyr;
-            prev_imu_ts = tmp_ts;
         } else {  // Interpolation img time imu data
             double dt_1 = img_ts - curr_state->ts;
             double dt_2 = tmp_ts - img_ts;
@@ -707,10 +721,10 @@ void SchurVINS::Forward(const svo::FrameBundle::Ptr frame_bundle) {
             double w2 = dt_1 / (dt_1 + dt_2);
 
             Prediction(dt_1, prev_acc, prev_gyr);
+            curr_state->ts = img_ts;
 
             prev_acc = w1 * prev_acc + w2 * tmp_acc;
             prev_gyr = w1 * prev_gyr + w2 * tmp_gyr;
-            prev_imu_ts = img_ts;
         }
     }
 

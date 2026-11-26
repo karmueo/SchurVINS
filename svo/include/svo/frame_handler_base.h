@@ -19,7 +19,9 @@
 #include <vikit/timer.h>
 #include <vikit/ringbuffer.h>
 
+#ifdef SVO_USE_ROS
 #include <vikit/params_helper.h>
+#endif
 #include <vikit/cameras/ncamera.h>
 #include <rpg_common/callback_host.h>
 
@@ -195,6 +197,9 @@ struct BaseOptions
 
   /// EXPERIMENTAL Should IMU measurements be used.
   bool use_imu = false;
+
+  /// Seed SchurVINS at the first image using the frontend's initial IMU pose.
+  bool schurvins_initialize_from_frame_pose = false;
 
   /// EXPERIMENTAL Update seeds with old keyframes.
   bool update_seeds_with_old_keyframes = false;

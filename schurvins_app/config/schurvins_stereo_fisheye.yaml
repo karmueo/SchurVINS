@@ -1,0 +1,89 @@
+# ==============================================================================
+# SchurVINS 离线 RAW 双目鱼眼配置 (针对 RK3576 + stereo_live_bags 适配)
+# ==============================================================================
+
+# --- 系统与内存控制 ---
+# 是否将双目图像宽高减半 (1920x1080 -> 960x540)，内参 fx/fy/cx/cy 自动减半
+half_resolution: true
+# 是否扣除 calib.yaml 中的 imu.accelerometer_bias / gyroscope_bias
+apply_imu_bias: true
+# 可选覆盖 calib.yaml 的 ROS.ImuTimeOffsetSec (注释掉则使用 calib.yaml 中的值)
+# imu_time_offset_sec: -0.005089461604383672
+# 自动重初始化与重力对齐先验
+set_initial_attitude_from_gravity: true
+automatic_reinitialization: true
+# 预加载判断时至少保留的物理内存余量 (MiB)
+memory_reserve_mb: 512
+
+# --- 基础与特征参数 ---
+trace_statistics: false
+pipeline_is_stereo: true
+use_imu: true
+
+max_fts: 180
+max_map_fts: 300
+max_n_kfs: 10
+quality_min_fts: 40
+map_scale: 1.5
+
+# 初始姿态旋转四元数
+T_world_imuinit/qx: 0.0
+T_world_imuinit/qy: 0.0
+T_world_imuinit/qz: 0.0
+T_world_imuinit/qw: 1.0
+
+# 关键帧选择
+kfselect_criterion: FORWARD
+kfselect_numkfs_upper_thresh: 140
+kfselect_numkfs_lower_thresh: 100
+kfselect_min_dist_metric: 0.1
+kfselect_min_angle: 20.0
+kfselect_min_disparity: 40.0
+update_seeds_with_old_keyframes: true
+
+# 光度仿射补偿
+img_align_est_illumination_gain: true
+img_align_est_illumination_offset: true
+depth_filter_affine_est_offset: true
+depth_filter_affine_est_gain: false
+reprojector_affine_est_offset: true
+reprojector_affine_est_gain: false
+
+# --- 特征检测 (适配 960x540 分辨率) ---
+use_edgelets: false
+grid_size: 25
+n_pyr_levels: 4
+detector_threshold_primary: 10
+detector_threshold_secondary: 200
+detector_threshold_shitomasi: 50
+
+# --- 稀疏图像对齐与鱼眼专用设置 ---
+img_align_max_level: 4
+img_align_min_level: 2
+img_align_use_distortion_jacobian: true
+poseoptim_using_unit_sphere: true
+scan_epi_unit_sphere: true
+
+# --- 重投影与位姿优化 ---
+use_async_reprojectors: false
+reprojector_max_n_kfs: 5
+reproject_unconverged_seeds: true
+max_unconverged_seeds_ratio: 0.2
+poseoptim_thresh: 2.0
+
+# --- 深度滤波器 ---
+use_threaded_depthfilter: true
+seed_convergence_sigma2_thresh: 200.0
+mappoint_convergence_sigma2_thresh: 500.0
+max_depth_inv: 0.05
+min_depth_inv: 1.0
+mean_depth_inv: 0.3
+
+# --- IMU 先验权重 ---
+poseoptim_prior_lambda: 0.0
+img_align_prior_lambda_rot: 0.5
+img_align_prior_lambda_trans: 0.0
+
+# --- SchurVINS 滑窗与观测标准差 ---
+window_size: 4
+obs_dev: 2.0
