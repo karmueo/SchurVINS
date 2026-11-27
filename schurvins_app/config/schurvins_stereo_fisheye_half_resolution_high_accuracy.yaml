@@ -1,0 +1,94 @@
+# ==============================================================================
+# SchurVINS 离线 RAW 双目鱼眼高精度配置（半分辨率 960x540）
+# ==============================================================================
+
+# --- 系统与内存控制 ---
+# 图像宽高减半，相机内参自动缩放
+half_resolution: true
+apply_imu_bias: true
+# 注释掉时使用 calib.yaml 的 ROS.ImuTimeOffsetSec
+# imu_time_offset_sec: -0.005089461604383672
+set_initial_attitude_from_gravity: true
+automatic_reinitialization: true
+memory_reserve_mb: 512
+
+# --- 基础与特征参数 ---
+trace_statistics: false
+use_imu: true
+
+# 增加特征点和局部地图关键帧预算
+max_fts: 320
+max_map_fts: 450
+max_n_kfs: 18
+quality_min_fts: 40
+quality_max_drop_fts: 70
+relocalization_max_trials: 10
+structure_optimization_max_pts: 48
+map_scale: 1.5
+
+# 初始姿态旋转四元数
+T_world_imuinit/qx: 0.0
+T_world_imuinit/qy: 0.0
+T_world_imuinit/qz: 0.0
+T_world_imuinit/qw: 1.0
+
+# 关键帧选择，像素视差阈值按半分辨率缩放
+kfselect_criterion: FORWARD
+kfselect_numkfs_upper_thresh: 240
+kfselect_numkfs_lower_thresh: 140
+kfselect_min_dist_metric: 0.08
+kfselect_min_angle: 12.0
+kfselect_min_disparity: 15.0
+kfselect_min_num_frames_between_kfs: 1
+update_seeds_with_old_keyframes: true
+
+# 光度仿射补偿
+img_align_est_illumination_gain: true
+img_align_est_illumination_offset: true
+depth_filter_affine_est_offset: true
+depth_filter_affine_est_gain: true
+reprojector_affine_est_offset: true
+reprojector_affine_est_gain: true
+
+# --- 特征检测 ---
+# 使用较密的网格和较低的 FAST 阈值，在半分辨率图像上保留更多角点
+use_edgelets: false
+grid_size: 20
+n_pyr_levels: 5
+detector_threshold_primary: 8
+detector_threshold_secondary: 200
+detector_threshold_shitomasi: 50
+
+# --- 稀疏图像对齐与鱼眼专用设置 ---
+# 对齐一直细化到输入图像的原始层（960x540）
+img_align_max_level: 4
+img_align_min_level: 0
+img_align_robustification: true
+img_align_use_distortion_jacobian: true
+poseoptim_using_unit_sphere: true
+scan_epi_unit_sphere: true
+
+# --- 重投影与位姿优化 ---
+use_async_reprojectors: false
+reprojector_max_n_kfs: 12
+reproject_unconverged_seeds: true
+max_unconverged_seeds_ratio: 0.25
+poseoptim_thresh: 2.0
+
+# --- 深度滤波器 ---
+use_threaded_depthfilter: false
+seed_convergence_sigma2_thresh: 300.0
+mappoint_convergence_sigma2_thresh: 600.0
+max_seeds_ratio: 3.0
+max_depth_inv: 0.05
+min_depth_inv: 1.0
+mean_depth_inv: 0.3
+
+# --- IMU 先验权重 ---
+poseoptim_prior_lambda: 0.0
+img_align_prior_lambda_rot: 0.5
+img_align_prior_lambda_trans: 0.0
+
+# --- SchurVINS 滑窗与观测标准差 ---
+window_size: 7
+obs_dev: 1.5

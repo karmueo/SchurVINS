@@ -18,6 +18,13 @@ namespace {
 
 namespace fs = std::filesystem;
 constexpr int64_t kNanos = 1000000000LL;
+constexpr char kTemporarySuffix[] = "XXXXXX";
+
+std::string temporary_file_prefix(pid_t process_id) {
+  return ".schurvins_trajectory_" + std::to_string(process_id) + "_";
+}
+
+}  // namespace
 
 std::string format_local_timestamp() {
   const std::time_t now = std::time(nullptr);
@@ -32,7 +39,7 @@ std::string format_local_timestamp() {
   return std::string(buf);
 }
 
-std::string extract_dir_name(const std::string& raw_dir) {
+std::string raw_sequence_name(const std::string& raw_dir) {
   std::string trimmed = raw_dir;
   while (trimmed.size() > 1 && (trimmed.back() == '/' || trimmed.back() == '\\')) {
     trimmed.pop_back();
@@ -49,11 +56,9 @@ std::string extract_dir_name(const std::string& raw_dir) {
   return name;
 }
 
-}  // namespace
-
 std::string resolve_trajectory_output_path(const std::string& in_raw_dir,
                                            const std::string& outdir) {
-  const std::string dir_name = extract_dir_name(in_raw_dir);
+  const std::string dir_name = raw_sequence_name(in_raw_dir);
   const std::string stamp = format_local_timestamp();
   const std::string stem = dir_name + "_schurvins_" + stamp;
   const std::string filename = stem + ".txt";
@@ -82,7 +87,8 @@ TrajectoryWriter::TrajectoryWriter(const std::string& output_path) {
     throw std::runtime_error("trajectory parent path is not a directory: " + parent.string());
   }
 
-  std::string pattern = output_ + ".partial.XXXXXX";
+  const std::string pattern =
+      (parent / (temporary_file_prefix(::getpid()) + kTemporarySuffix)).string();
   std::vector<char> buffer(pattern.begin(), pattern.end());
   buffer.push_back('\0');
   const int fd = ::mkstemp(buffer.data());
@@ -102,6 +108,22 @@ TrajectoryWriter::TrajectoryWriter(const std::string& output_path) {
 
 TrajectoryWriter::~TrajectoryWriter() {
   cleanup();
+}
+
+void TrajectoryWriter::cleanup_interrupted(const std::string& directory, pid_t process_id) {
+  const std::string prefix = temporary_file_prefix(process_id);
+  std::error_code error;
+  for (fs::directory_iterator entry(directory, error), end;
+       !error && entry != end; entry.increment(error)) {
+    const std::string name = entry->path().filename().string();
+    if (name.size() == prefix.size() + sizeof(kTemporarySuffix) - 1 &&
+        name.compare(0, prefix.size(), prefix) == 0) {
+      std::error_code remove_error;
+      if (fs::is_regular_file(entry->symlink_status(remove_error))) {
+        fs::remove(entry->path(), remove_error);
+      }
+    }
+  }
 }
 
 void TrajectoryWriter::cleanup() noexcept {
@@ -139,28 +161,44 @@ void TrajectoryWriter::write(int64_t timestamp_ns, const Eigen::Vector3d& positi
   ++count_;
 }
 
-void TrajectoryWriter::commit() {
-  if (!file_ || committed_ || temporary_.empty()) {
-    throw std::runtime_error("trajectory file cannot be committed");
+void TrajectoryWriter::prepare() {
+  if (!file_) {
+    throw std::runtime_error("trajectory file is not open for syncing");
   }
-  if (std::fflush(file_) != 0) {
-    throw std::system_error(errno, std::generic_category(), "flush trajectory file " + output_);
+  if (std::fflush(file_) != 0 || std::ferror(file_)) {
+    const int err = errno ? errno : EIO;
+    cleanup();
+    throw std::system_error(err, std::generic_category(), "flush trajectory file " + output_);
   }
   if (::fsync(::fileno(file_)) != 0) {
-    throw std::system_error(errno, std::generic_category(), "sync trajectory file " + output_);
+    const int err = errno;
+    cleanup();
+    throw std::system_error(err, std::generic_category(), "sync trajectory file " + output_);
   }
   std::FILE* f = file_;
   file_ = nullptr;
   if (std::fclose(f) != 0) {
-    throw std::system_error(errno, std::generic_category(), "close trajectory file " + output_);
+    const int err = errno;
+    cleanup();
+    throw std::system_error(err, std::generic_category(), "close trajectory file " + output_);
   }
+}
+
+void TrajectoryWriter::commit(bool allow_collision_suffix) {
+  if (committed_ || temporary_.empty()) {
+    throw std::runtime_error("trajectory file cannot be committed");
+  }
+  if (file_) {
+    prepare();
+  }
+
   const fs::path requested_path(output_);
   std::string candidate = output_;
   for (std::size_t suffix = 1;
        ::renameat2(AT_FDCWD, temporary_.c_str(), AT_FDCWD, candidate.c_str(), RENAME_NOREPLACE) != 0;
        ++suffix) {
     const int err = errno;
-    if (err != EEXIST) {
+    if (err != EEXIST || !allow_collision_suffix) {
       throw std::system_error(err, std::generic_category(), "publish trajectory file " + candidate);
     }
     candidate = (requested_path.parent_path() /

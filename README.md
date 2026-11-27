@@ -96,7 +96,7 @@ cmake --build \
   -j 2
 ```
 
-构建完成后，可执行文件位于 `./build/schurvins_raw_runner`。[构建目标](CMakeLists.txt)
+构建完成后，可执行文件为 `./build/schurvins_raw_runner` 和 `./build/schurvins_raw_batch_runner`。[构建目标](CMakeLists.txt)
 
 | 支持的参数／配置项 | 参数作用 | 输入/输出 | 默认值/支持的值 |
 | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ RAW 序列目录须包含 `images/`。下列两个带表头的逗号分隔文件
 - `image_timestamps.txt` 需要 `image_file` 和 `cam_time_ns`。图像路径相对 `images/`。每张图横向拼接，左半为 `cam0`，右半为 `cam1`。若标定中的单目分辨率为 `W×H`，输入图像须为 `2W×H`。
 - `imu.csv` 需要 `time_ns`、`gyro_x_rad_s`、`gyro_y_rad_s`、`gyro_z_rad_s`、`acc_x_m_s2`、`acc_y_m_s2`、`acc_z_m_s2`。角速度为 rad/s，加速度为 m/s²。
 
-两份文件的时间戳分别使用严格递增的非负整数纳秒。应用 IMU 时间偏移后，相机与 IMU 须有可用的时间交集，回放所需的相邻 IMU 样本间隔须小于 0.5 秒。[回放代码](schurvins_app/src/main.cpp) [IMU 间隔上限](svo/include/svo/schur_vins.h)
+两份文件的时间戳分别使用严格递增的非负整数纳秒。应用 IMU 时间偏移后，相机与 IMU 须有可用的时间交集，回放所需的相邻 IMU 样本间隔须小于 0.5 秒。[回放代码](schurvins_app/src/raw_replay.cpp) [IMU 间隔上限](svo/include/svo/schur_vins.h)
 
 标定 YAML 须匹配采集设备。每个相机都要提供以下 `cam0`／`cam1` 字段，IMU 要提供偏置以及根级噪声参数。[标定读取代码](schurvins_app/src/calibration_loader.cpp) [标定默认值](schurvins_app/include/schurvins_app/calibration_loader.hpp)
 
@@ -148,3 +148,29 @@ RAW 序列目录须包含 `images/`。下列两个带表头的逗号分隔文件
 | `--config <文件>` | 指定算法 YAML | 输入文件 | 必填，无默认值。示例使用[半分辨率配置](schurvins_app/config/schurvins_stereo_fisheye.yaml)，保留原始分辨率时可改用[全分辨率配置](schurvins_app/config/schurvins_stereo_fisheye_high_accuracy.yaml) |
 | `--outdir <目录>` | 指定轨迹目录 | 输出目录 | 省略或传入空值时使用 `./output/<序列名>_schurvins_<YYYYMMDD_HHMMSS>/`。两种方式均在输出目录内生成 `<序列名>_schurvins_<YYYYMMDD_HHMMSS>.txt`，同名时在扩展名前追加 `_1`、`_2` 等后缀 |
 | `-h`、`--help` | 显示命令行帮助并退出 | 行为控制项 | 默认关闭 |
+
+## 1.5 用多个配置回放同一 RAW 序列
+
+```bash
+# 对配置目录中的每个 YAML 回放一次，并保存轨迹和日志
+./build/schurvins_raw_batch_runner \
+  --in_raw /path/to/raw_sequence \
+  --calibration /path/to/calib.yaml \
+  --config_dir ./schurvins_app/config \
+  --outdir ./output
+```
+
+使用 `--config_dir <目录>` 指定算法配置目录。程序按文件名顺序回放目录顶层的 `.yaml` 和 `.yml` 文件，扩展名不区分大小写。`--outdir` 省略或为空时使用 `./output`。
+
+两类输出共用基名。序列名取 RAW 目录名，配置名去掉扩展名，时间戳取批次启动时的本地时间。重名时同时在两个文件的扩展名前追加 `_1`、`_2` 等后缀。
+
+```text
+<outdir>/tum/<序列名>_<配置名>_<YYYYMMDD_HHMMSS>.txt
+<outdir>/log/<序列名>_<配置名>_<YYYYMMDD_HHMMSS>.log
+```
+
+每个配置的标准输出和标准错误写入对应的日志，程序确认日志写入成功后发布 TUM 轨迹。每次成功后，终端打印 `vio_average_fps` 和 `e2e_average_fps`，两项分别用处理帧数除以 VIO 计算耗时和截至轨迹数据同步完成的耗时。终端写入失败时仍可从日志读取这些统计。
+
+启用 `trace_statistics` 时，每次回放在 `trace_dir`（默认为 `/tmp`）下创建独立目录。该轮日志会记录 `trace_frontend.csv` 的路径。
+
+单项失败时保留日志并继续回放。批次结束汇报成功和失败数量，有失败时退出码为 `1`。按 `Ctrl+C` 或向批次发送 `SIGTERM` 会终止当前回放，清理临时轨迹，并分别以 `130` 或 `143` 退出。已发布的轨迹与日志可供查看。

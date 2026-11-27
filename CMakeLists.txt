@@ -241,23 +241,31 @@ target_link_libraries(svo PUBLIC
 )
 
 # ------------------------------------------------------------------------------
-# Offline RAW VIO executable
+# Offline RAW VIO executables
 # ------------------------------------------------------------------------------
-add_executable(schurvins_raw_runner
-  schurvins_app/src/main.cpp
+add_library(schurvins_raw_replay STATIC
+  schurvins_app/src/raw_replay.cpp
   schurvins_app/src/raw_dataset.cpp
   schurvins_app/src/calibration_loader.cpp
   schurvins_app/src/config_loader.cpp
   schurvins_app/src/trajectory_writer.cpp
 )
-target_include_directories(schurvins_raw_runner PRIVATE
+target_include_directories(schurvins_raw_replay PUBLIC
   schurvins_app/include
 )
-target_link_libraries(schurvins_raw_runner PRIVATE
-  svo
-  yaml-cpp
-  glog::glog
-  gflags
-  ${OpenCV_LIBS}
-  Threads::Threads
+target_link_libraries(schurvins_raw_replay
+  PUBLIC Eigen3::Eigen
+  PRIVATE
+    svo
+    yaml-cpp
+    glog::glog
+    gflags
+    ${OpenCV_LIBS}
+    Threads::Threads
 )
+
+add_executable(schurvins_raw_runner schurvins_app/src/main.cpp)
+target_link_libraries(schurvins_raw_runner PRIVATE schurvins_raw_replay)
+
+add_executable(schurvins_raw_batch_runner schurvins_app/src/batch_main.cpp)
+target_link_libraries(schurvins_raw_batch_runner PRIVATE schurvins_raw_replay)
