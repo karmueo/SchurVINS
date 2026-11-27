@@ -171,11 +171,8 @@ struct BaseOptions
   /// - unit sphere: omnidirectional camera model(e.g. fisheye, catadioptric)
   bool poseoptim_using_unit_sphere = false;
 
-  /// By default SVO does not do bundle adjustment but it optimizes the pose
-  /// and the structure separately. This is not optimal but much faster. This
-  /// parameters specifies how many 3D points should be randomly selected at
-  /// every frame and be optimized. For speed reasons, we don't optimize all
-  /// points at every iteration. Set to -1 if you want to do so anyway.
+  /// Maximum number of 3D points optimized per camera frame, prioritizing points
+  /// that were optimized least recently. Use 0 to skip or -1 to optimize all points.
   int structure_optimization_max_pts = 20;
 
   /// Location where the tracefile is saved.

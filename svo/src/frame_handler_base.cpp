@@ -13,6 +13,7 @@
 
 #include "svo/frame_handler_base.h"
 
+#include <algorithm>
 #include <functional>
 #include <future>
 #include <memory>
@@ -891,7 +892,7 @@ void FrameHandlerBase::optimizeStructure(const FrameBundle::Ptr& frames, int max
   // in the way that their projection error into all other keyframes is minimzed
 
   if (max_n_pts == 0)
-    return; // don't return if max_n_pts == -1, this means we optimize ALL points
+    return;
   int num_pts_opt = 0;
   if (options_.trace_statistics)
   {
@@ -907,31 +908,28 @@ void FrameHandlerBase::optimizeStructure(const FrameBundle::Ptr& frames, int max
     {
       if (frame->landmark_vec_[i] == nullptr || isEdgelet(frame->type_vec_[i]))
         continue;
-      pts.push_back((frame->landmark_vec_[i]));
+      pts.push_back(frame->landmark_vec_[i]);
     }
-    auto it_end = pts.end();
-    if (max_n_pts > 0)
+    auto selected_end = pts.end();
+    if (max_n_pts > 0 && static_cast<size_t>(max_n_pts) < pts.size())
     {
-      max_n_pts = std::min(static_cast<size_t>(max_n_pts), pts.size());
-      std::nth_element(pts.begin(), pts.begin() + max_n_pts, pts.end(), [](const PointPtr& lhs, const PointPtr& rhs)
+      selected_end = pts.begin() + max_n_pts;
+      std::nth_element(pts.begin(), selected_end, pts.end(), [](const PointPtr& lhs, const PointPtr& rhs)
       {
-        // we favour points that have not been optimized in a while
-                       return (lhs->last_structure_optim_ < rhs->last_structure_optim_);
-                     });
-      it_end = pts.begin() + max_n_pts;
+        return lhs->last_structure_optim_ < rhs->last_structure_optim_;
+      });
     }
-    for (const PointPtr& point : pts)
+    for (auto it = pts.begin(); it != selected_end; ++it)
     {
+      const PointPtr& point = *it;
     #ifndef USE_SCHUR_VINS
       point->optimize(max_iter, optimize_on_sphere);
-      point->last_structure_optim_ = frame->id_;
     #else
       schur_vins_->StructureOptimize(point);
-      // point->optimize(max_iter, optimize_on_sphere);
-      point->last_structure_optim_ = frame->id_;
     #endif
+      point->last_structure_optim_ = frame->id_;
     }
-    num_pts_opt += pts.size();
+    num_pts_opt += selected_end - pts.begin();
   }
   if (options_.trace_statistics)
   {
